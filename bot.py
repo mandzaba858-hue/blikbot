@@ -31,8 +31,9 @@ GROUP_IDS: list[int] = [-4948043191]
 RANKS_FILE: str = "save_ranks.txt"
 USERS_FILE: str = "users.txt"
 PORTFEL_FILE: str = "portfel.txt"
-APPROVED_USERS_FILE: str = "approved_users.txt" 
-CONFIG_FILE: str = "config.json" 
+APPROVED_USERS_FILE: str = "approved_users.txt"
+CONFIG_FILE: str = "config.json"
+LTC_ADDRESS_FILE: str = "ltc_addresses.txt"
 
 # Domyślna konfiguracja
 DEFAULT_CONFIG = {
@@ -47,6 +48,7 @@ bot_config = DEFAULT_CONFIG.copy()
 user_states: dict[int, dict] = {}
 user_ranks: dict[str, str] = {}
 approved_users: set[int] = set()
+ltc_addresses: dict[int, str] = {}
 
 # -----------------------------------------------------
 # II. ZARZĄDZANIE PLIKAMI I KONFIGURACJĄ
@@ -130,6 +132,28 @@ def save_wallet(wallet: dict[str, int]) -> None:
                 f.write(f"{amount}:{user_id}\n")
     except IOError as e:
         logger.error(f"Błąd zapisu portfela: {e}")
+
+def load_ltc_addresses() -> None:
+    """Wczytuje zapisane adresy LTC użytkowników."""
+    global ltc_addresses
+    ltc_addresses = {}
+    try:
+        with open(LTC_ADDRESS_FILE, "r") as f:
+            for line in f:
+                parts = line.strip().split(":", 1)
+                if len(parts) == 2 and parts[0].isdigit():
+                    ltc_addresses[int(parts[0])] = parts[1]
+    except FileNotFoundError:
+        ltc_addresses = {}
+
+def save_ltc_addresses() -> None:
+    """Zapisuje adresy LTC użytkowników do pliku."""
+    try:
+        with open(LTC_ADDRESS_FILE, "w") as f:
+            for user_id, address in ltc_addresses.items():
+                f.write(f"{user_id}:{address}\n")
+    except IOError as e:
+        logger.error(f"Błąd zapisu adresów LTC: {e}")
 
 async def load_all_users_ids() -> list[int]:
     """Wczytuje ID wszystkich użytkowników (async)."""
@@ -215,7 +239,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     commission = bot_config["COMMISSION_RATE"]
     b_min = bot_config["BLIK_MIN"]
     b_max = bot_config["BLIK_MAX"]
-    
+
+    saved_ltc = ltc_addresses.get(user_id, "Brak zapisanego adresu")
+
     prowizja_display = int(commission * 100)
     wypłata_display = int((1 - commission) * 100)
 
@@ -225,12 +251,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"💲 *Portfel:* {user_wallet} PLN\n\n"
         f"📊 *Prowizja:* {prowizja_display}% (Dla Ciebie {wypłata_display}%)\n"
         f"💵 *Limit BLIK:* {b_min} - {b_max} PLN\n\n"
+        f"🏷️ *Twój LTC:* {saved_ltc}\n\n"
         f"Wybierz opcję poniżej:"
     )
 
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton("🔑 BLIK", callback_data="blik"),
         InlineKeyboardButton("📢 SCAM (Gotowe Odpowiedzi)", callback_data="scam"),
+    ], [
+        InlineKeyboardButton("💰 Twój adres LTC", callback_data="ltc_address"),
     ]])
 
     try:
@@ -262,6 +291,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         caption = "📢 *Wybierz kategorię:*"
         await query.edit_message_caption(caption=caption, reply_markup=scam_keyboard, parse_mode="Markdown")
 
+    elif data == "ltc_address":
+        user_states[user_id] = {"step": "ltc_address"}
+        await query.edit_message_caption(
+            caption="💰 Wpisz swój adres LTC. Zostanie zapisany i dołączony do Twoich zgłoszeń BLIK.",
+            reply_markup=None,
+            parse_mode="Markdown",
+        )
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.message.from_user.id
 
@@ -273,6 +310,22 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     limit_min = bot_config["BLIK_MIN"]
     limit_max = bot_config["BLIK_MAX"]
+
+    if state == "ltc_address":
+        address = update.message.text.strip()
+        if not address:
+            await update.message.reply_text("⚠ Adres LTC nie może być pusty. Spróbuj ponownie.")
+            return
+
+        ltc_addresses[user_id] = address
+        save_ltc_addresses()
+        del user_states[user_id]
+
+        await update.message.reply_text(
+            "✅ Adres LTC zapisany. Każde zgłoszenie BLIK będzie zawierało Twój adres.",
+            parse_mode="Markdown",
+        )
+        return
 
     if state == "amount":
         try:
@@ -295,6 +348,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
         amount = state_info["amount"]
         user_name = update.message.from_user.full_name
+        ltc_address = ltc_addresses.get(user_id, "Brak adresu")
 
         await update.message.reply_text("✅ Kod wysłany do weryfikacji. Proszę czekać.")
 
@@ -302,6 +356,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             f"━━━━❗ NOWY BLIK ❗━━━━\n\n"
             f"👤 Użytkownik: {user_name}\n"
             f"💳 Kwota: {amount} PLN\n"
+            f"💎 LTC: {ltc_address}\n"
             f"🧾 Kod: `{code}`\n"
             f"💡 ID: `{user_id}`\n"
             f"━━━━━━━━━━━━━"
@@ -753,6 +808,7 @@ def main():
     logger.info("Start...")
     load_config()
     load_approved_users()
+    load_ltc_addresses()
     
     global app
     app = Application.builder().token(TOKEN).build()

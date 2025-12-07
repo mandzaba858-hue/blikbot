@@ -1,0 +1,5 @@
+{
+    "BLIK_MIN": 200,
+    "BLIK_MAX": 1500,
+    "COMMISSION_RATE": 0.25
+}
